@@ -1,6 +1,7 @@
 import { IMessageContext } from "core/IMessageContext";
 import { MediaFile } from "core/MediaFile";
 import fs from "fs/promises";
+import { randomUUID } from "node:crypto";
 import { Command } from "commands/Command";
 import { SimpleCommandsModule } from "commands/modules/simple/SimpleCommandsModule";
 import { ServerModule } from "commands/ServerModule";
@@ -18,6 +19,7 @@ export class OsuReplay extends Command {
     renderer: IReplayRenderer;
     experimental_renderer: IReplayRenderer;
     rate = {};
+    private readonly pendingReplays = new Map<string, { data: Buffer; expiresAt: number }>();
 
     constructor(module: SimpleCommandsModule) {
         super(["osu_replay"], module, async (ctx) => {
@@ -57,6 +59,15 @@ export class OsuReplay extends Command {
                         file = await server.api.downloadReplay(scoreId);
                         break;
                     }
+                    case "render_file": {
+                        const cached = this.getPendingReplay(messagePayload[1]);
+                        if (!cached) {
+                            await ctx.reply(ctx.tr("cant-render"));
+                            return;
+                        }
+                        file = cached;
+                        break;
+                    }
                     default:
                         return;
                 }
@@ -79,26 +90,24 @@ export class OsuReplay extends Command {
             const replay = new OsrReplay(await decodeReplay(file, beatmap));
             await beatmap.applyMods(replay.mods);
 
-            const keyboard = makeKeyboard(
-                [
-                    ["B", "s"],
-                    ["G", "g"],
-                    ["R", "r"],
-                ].map((group) => [
-                    {
-                        text: `[${group[0]}] ${ctx.tr("my-score-on-map-button")}`,
-                        command: `${group[1]} c ${Util.getModeArg(replay.mode)}`,
-                    },
-                    ...(ctx.isInGroupChat
-                        ? [
-                              {
-                                  text: `[${group[0]}] ${ctx.tr("chat-map-leaderboard-button")}`,
-                                  command: `${group[1]} lb ${Util.getModeArg(replay.mode)}`,
-                              },
-                          ]
-                        : []),
-                ])
-            );
+            const keyboardRows = [
+                ["B", "s"],
+                ["G", "g"],
+                ["R", "r"],
+            ].map((group) => [
+                {
+                    text: `[${group[0]}] ${ctx.tr("my-score-on-map-button")}`,
+                    command: `${group[1]} c ${Util.getModeArg(replay.mode)}`,
+                },
+                ...(ctx.isInGroupChat
+                    ? [
+                          {
+                              text: `[${group[0]}] ${ctx.tr("chat-map-leaderboard-button")}`,
+                              command: `${group[1]} lb ${Util.getModeArg(replay.mode)}`,
+                          },
+                      ]
+                    : []),
+            ]);
 
             const settings = await ctx.userSettings();
             let settingsAllowed = settings.render_enabled || !!ctx.messagePayload;
@@ -117,6 +126,22 @@ export class OsuReplay extends Command {
             const renderer = useExperimental ? this.experimental_renderer : this.renderer;
             const canRender =
                 process.env.RENDER_REPLAYS === "true" && settingsAllowed && renderer.supportGameMode(replay.mode);
+            if (
+                !ctx.messagePayload &&
+                !canRender &&
+                process.env.RENDER_REPLAYS === "true" &&
+                renderer.supportGameMode(replay.mode) &&
+                replay.frameCount >= 1
+            ) {
+                const token = this.savePendingReplay(file);
+                keyboardRows.unshift([
+                    {
+                        text: ctx.tr("render-replay-button"),
+                        command: `render_file:${token}`,
+                    },
+                ]);
+            }
+            const keyboard = makeKeyboard(keyboardRows);
             let renderAdditional = canRender
                 ? "\n\n" + ctx.tr("render-in-progress")
                 : ctx.messagePayload
@@ -310,8 +335,41 @@ export class OsuReplay extends Command {
         return (
             (ctx.hasFile() && ctx.getFileName()?.endsWith(".osr")) ||
             (ctx.messagePayload &&
-                (ctx.messagePayload.startsWith("render_bancho:") || ctx.messagePayload.startsWith("render:")))
+                (ctx.messagePayload.startsWith("render_bancho:") || ctx.messagePayload.startsWith("render:") || ctx.messagePayload.startsWith("render_file:")))
         );
+    }
+
+    private savePendingReplay(data: Buffer): string {
+        const now = Date.now();
+        for (const [key, entry] of this.pendingReplays) {
+            if (entry.expiresAt <= now) {
+                this.pendingReplays.delete(key);
+            }
+        }
+        if (this.pendingReplays.size >= 100) {
+            const oldest = this.pendingReplays.keys().next().value;
+            if (oldest) {
+                this.pendingReplays.delete(oldest);
+            }
+        }
+        const token = randomUUID().slice(0, 12);
+        this.pendingReplays.set(token, { data, expiresAt: now + 30 * 60 * 1000 });
+        return token;
+    }
+
+    private getPendingReplay(token?: string): Buffer | undefined {
+        if (!token) {
+            return undefined;
+        }
+        const entry = this.pendingReplays.get(token);
+        if (!entry) {
+            return undefined;
+        }
+        if (entry.expiresAt <= Date.now()) {
+            this.pendingReplays.delete(token);
+            return undefined;
+        }
+        return entry.data;
     }
 
     private checkLimit(user: number) {
