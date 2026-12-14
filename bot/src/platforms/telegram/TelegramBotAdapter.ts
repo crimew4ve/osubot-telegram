@@ -24,6 +24,7 @@ import { localizeError } from "core/errors/localizeError";
 import { UserNotFoundError } from "core/errors/UserNotFoundError";
 
 const INLINE_CACHE_SECONDS = 30;
+const INLINE_DEBOUNCE_MS = 350;
 
 // Listing update types explicitly is what makes chat_member arrive, so every
 // other type the bot handles has to be named here too.
@@ -47,6 +48,7 @@ export class TelegramBotAdapter implements IPlatformAdapter {
     readonly platform = "telegram" as const;
     readonly tg: TelegramBot<TgContext, TgApi>;
     readonly useLocalApi = process.env.TELEGRAM_USE_LOCAL_API === "true";
+    private readonly inlinePending = new Map<number, { timer: NodeJS.Timeout; queryId: string }>();
 
     private readonly useWebhooks = process.env.USE_WEBHOOKS === "true";
     private readonly webhookSecret?: string;
@@ -208,12 +210,38 @@ export class TelegramBotAdapter implements IPlatformAdapter {
                 }
             }
         });
-        this.tg.on("inline_query", async (ctx) => {
-            await this.handleInlineQuery(ctx);
+        this.tg.on("inline_query", (ctx) => {
+            this.scheduleInlineQuery(ctx);
         });
     }
 
+    private scheduleInlineQuery(ctx: TgContext): void {
+        const userId = ctx.inlineQuery.from.id;
+        const queryId = ctx.inlineQuery.id;
+        const prev = this.inlinePending.get(userId);
+        if (prev) {
+            clearTimeout(prev.timer);
+        }
+        const delay = (ctx.inlineQuery.query ?? "").trim().length === 0 ? 0 : INLINE_DEBOUNCE_MS;
+        const timer = setTimeout(() => {
+            const current = this.inlinePending.get(userId);
+            if (!current || current.queryId !== queryId) {
+                return;
+            }
+            this.handleInlineQuery(ctx).catch((error) => {
+                global.logger.error(`Inline query ${queryId} failed`, error);
+            });
+        }, delay);
+        this.inlinePending.set(userId, { timer, queryId });
+    }
+
+    private isLatestInlineQuery(userId: number, queryId: string): boolean {
+        return this.inlinePending.get(userId)?.queryId === queryId;
+    }
+
     private async handleInlineQuery(ctx: TgContext): Promise<void> {
+        const userId = ctx.inlineQuery.from.id;
+        const queryId = ctx.inlineQuery.id;
         const query = ctx.inlineQuery.query ?? "";
         const language = inlineLanguage(ctx.inlineQuery.from.language_code);
         const l = { tr: this.localizer.translator(language) };
@@ -248,6 +276,9 @@ export class TelegramBotAdapter implements IPlatformAdapter {
             return;
         }
 
+        if (!this.isLatestInlineQuery(userId, queryId)) {
+            return;
+        }
         if (results.length === 0) {
             await ctx.answerInlineQuery([], { cache_time: 0, is_personal: true });
             return;
