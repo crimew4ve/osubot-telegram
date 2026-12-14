@@ -454,7 +454,7 @@ export class ApplicationRuntime implements IBotRuntime {
         }
         const targets = requested ? [requested] : servers;
         const nickname = words.join(" ");
-        if (!requested && nickname.length > 0 && nickname.length < INLINE_MIN_FANOUT_LENGTH) {
+        if (nickname.length > 0 && nickname.length < (requested ? 2 : INLINE_MIN_FANOUT_LENGTH)) {
             return [];
         }
 
