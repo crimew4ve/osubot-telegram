@@ -103,9 +103,10 @@ export class ReplyService {
         l: ILocalizer,
         user: IGameUser,
         scores: IGameScore[],
-        maps: IBeatmap[]
+        maps: IBeatmap[],
+        page: number = 1
     ): Promise<MediaFile | undefined> {
-        return await this.cards.generateTopScoresCard(scores, maps, user, l, 1);
+        return await this.cards.generateTopScoresCard(scores, maps, user, l, page);
     }
 
     userText(l: ILocalizer, user: IGameUser, serverBase: string): string {
