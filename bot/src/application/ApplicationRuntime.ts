@@ -624,7 +624,7 @@ ${profileUrl}`,
 
                 // Render cards for the first 3 plays so inline response stays well under Telegram's 10s limit;
                 // remaining plays up to 10 are returned as article entries.
-                const PHOTO_LIMIT = 3;
+                const PHOTO_LIMIT = 1;
                 const maps = await Promise.all(
                     selected.map(async (score) => {
                         if (score.beatmap) {
