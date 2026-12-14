@@ -534,9 +534,15 @@ export class ApplicationRuntime implements IBotRuntime {
         }
 
         const identity = nickname ? undefined : await this.storage.identities.resolveUser(externalUserId);
+        const INLINE_SERVER_TIMEOUT_MS = 4500;
         const settled = await Promise.all(
             servers.map((server) =>
-                this.resolveInlineServerResults(server, l, "profile", nickname, identity?.userId, args, false)
+                Promise.race([
+                    this.resolveInlineServerResults(server, l, "profile", nickname, identity?.userId, args, false),
+                    new Promise<IInlineUserResult[]>((resolve) =>
+                        setTimeout(() => resolve([]), INLINE_SERVER_TIMEOUT_MS)
+                    ),
+                ])
             )
         );
         const found = settled.flat();

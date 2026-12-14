@@ -7,7 +7,7 @@ import { runtimePaths } from "application/RuntimePaths";
 import { downloadRemoteImage } from "infrastructure/http/RemoteImage";
 import { extractSeedFromImage } from "presentation/cards/satori/Md3Palette";
 
-const IMAGE_TIMEOUT_MS = 4000;
+const IMAGE_TIMEOUT_MS = 2200;
 const RENDER_SCALE = 2;
 const IMAGE_CACHE_TTL_MS = 15 * 60 * 1000;
 const IMAGE_CACHE_LIMIT = 150;
